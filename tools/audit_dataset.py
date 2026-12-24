@@ -71,7 +71,7 @@ def simhash(s):
 def hamming(a, b):
     return (a ^ b).bit_count()
 
-def audit_one(name, path, max_seq_len):
+def audit_one(name, path):
     rows, errors = read_jsonl(path)
     cats, sources = collections.Counter(), collections.Counter()
     prompt_seen, output_seen = {}, {}
