@@ -8,7 +8,7 @@ SENSITIVE = {
     "cn_mobile": re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),
     "cn_id": re.compile(r"(?<!\d)\d{17}[0-9Xx](?!\d)"),
     "api_token": re.compile(r"(?i)\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b"),
-    "private_key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    "private_key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 }
 PLACEHOLDER = re.compile(r"(?i)(TODO|待补充|待填写|\[姓名\]|\[订单号\]|xxx+|占位符)")
 EXECUTION_CLAIM = re.compile(r"(我已(经)?(完成|提交|发送|退款|修改|联系)|已经帮你(完成|提交|发送)|已为你(完成|提交|发送))")
