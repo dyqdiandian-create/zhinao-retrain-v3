@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read-only audit for Zhinao JSONL datasets. Never edits source datasets."""
-import argparse, collections, csv, hashlib, json, re, unicodedata
+import argparse, collections, hashlib, json, re, unicodedata
 from pathlib import Path
 
 SENSITIVE = {
@@ -127,8 +127,8 @@ def audit_one(name, path, max_seq_len):
         p, c = get_pair(row)
         sig = simhash(p + "\n" + c)
         signatures[line_no] = sig
-        for shift in (0, 16, 32, 48):
-            buckets[(shift, (sig >> shift) & 0xffff)].add(line_no)
+        for shift in range(0, 64, 8):
+            buckets[(shift, (sig >> shift) & 0xff)].add(line_no)
     candidate_pairs = set()
     for members in buckets.values():
         ordered = sorted(members)
