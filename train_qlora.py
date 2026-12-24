@@ -198,14 +198,28 @@ def main():
     class SFTDataset(Dataset):
         def __init__(self, rows):
             self.examples = []
+            self.stats = {
+                "input_rows": len(rows), "kept_rows": 0, "empty_prompt": 0,
+                "empty_completion": 0, "prompt_overflow_rows": 0,
+                "completion_truncated_rows": 0, "no_completion_loss_rows": 0
+            }
             for row in rows:
                 prompt, completion = prompt_and_completion(row)
                 p_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
                 c_ids = tokenizer(completion, add_special_tokens=False)["input_ids"]
+                if not p_ids: self.stats["empty_prompt"] += 1
+                if not c_ids: self.stats["empty_completion"] += 1
+                if len(p_ids) >= cfg["max_seq_len"]:
+                    self.stats["prompt_overflow_rows"] += 1
+                elif len(p_ids) + len(c_ids) > cfg["max_seq_len"]:
+                    self.stats["completion_truncated_rows"] += 1
                 ids = (p_ids + c_ids)[:cfg["max_seq_len"]]
                 labels = ([-100] * len(p_ids) + c_ids)[:cfg["max_seq_len"]]
                 if any(x != -100 for x in labels):
                     self.examples.append({"input_ids": ids, "labels": labels})
+                    self.stats["kept_rows"] += 1
+                else:
+                    self.stats["no_completion_loss_rows"] += 1
         def __len__(self): return len(self.examples)
         def __getitem__(self, i): return self.examples[i]
 
@@ -270,6 +284,18 @@ def main():
           f"adapter_save_steps={adapter_steps}")
     train_ds = SFTDataset(train_rows)
     valid_ds = SFTDataset(read_rows(resolve_path(cfg["valid_file"]))) if cfg.get("valid_file") else None
+    tokenization_audit = {"train": train_ds.stats, "valid": valid_ds.stats if valid_ds else None}
+    (output_dir / "dataset-tokenization-audit.json").write_text(
+        json.dumps(tokenization_audit, ensure_ascii=False, indent=2), encoding="utf-8")
+    if cfg.get("fail_on_truncation", True):
+        for split, stats in tokenization_audit.items():
+            if stats and (stats["prompt_overflow_rows"] or stats["completion_truncated_rows"] or
+                          stats["no_completion_loss_rows"] or stats["empty_prompt"] or stats["empty_completion"]):
+                raise SystemExit(
+                    f"{split} dataset has truncation/empty rows; see "
+                    f"{output_dir / 'dataset-tokenization-audit.json'}. "
+                    "Clean or explicitly review the affected rows before training."
+                )
     targs = TrainingArguments(
         output_dir=str(output_dir),
         num_train_epochs=cfg["epochs"], max_steps=args.max_steps,
@@ -320,7 +346,8 @@ def main():
                 "train_sha256": train_sha, "shard": shard_info,
                 "resume_from_checkpoint": resume, "save_steps": save_steps,
                 "adapter_save_steps": adapter_steps,
-                "config": cfg, "signature": "wdd"}
+                "config": cfg, "dataset_tokenization_audit": tokenization_audit,
+                "signature": "wdd"}
     (output_dir / "run-manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Saved adapter to {adapter_dir}")
