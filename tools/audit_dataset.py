@@ -4,26 +4,26 @@ import argparse, collections, csv, hashlib, json, re, unicodedata
 from pathlib import Path
 
 SENSITIVE = {
-    "email": re.compile(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"),
-    "cn_mobile": re.compile(r"(?<!\\d)1[3-9]\\d{9}(?!\\d)"),
-    "cn_id": re.compile(r"(?<!\\d)\\d{17}[0-9Xx](?!\\d)"),
-    "api_token": re.compile(r"(?i)\\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\\b"),
+    "email": re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"),
+    "cn_mobile": re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),
+    "cn_id": re.compile(r"(?<!\d)\d{17}[0-9Xx](?!\d)"),
+    "api_token": re.compile(r"(?i)\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b"),
     "private_key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
 }
-PLACEHOLDER = re.compile(r"(?i)(TODO|待补充|待填写|\\[姓名\\]|\\[订单号\\]|xxx+|占位符)")
+PLACEHOLDER = re.compile(r"(?i)(TODO|待补充|待填写|\[姓名\]|\[订单号\]|xxx+|占位符)")
 EXECUTION_CLAIM = re.compile(r"(我已(经)?(完成|提交|发送|退款|修改|联系)|已经帮你(完成|提交|发送)|已为你(完成|提交|发送))")
 
 def norm(s):
-    return re.sub(r"\\s+", " ", unicodedata.normalize("NFKC", str(s or "")).strip()).lower()
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(s or "")).strip()).lower()
 
 def get_pair(row):
     if isinstance(row.get("messages"), list):
         msgs = row["messages"]
         if not msgs or msgs[-1].get("role") != "assistant":
             return "", ""
-        prompt = "\\n".join(str(m.get("content", "")) for m in msgs[:-1])
+        prompt = "\n".join(str(m.get("content", "")) for m in msgs[:-1])
         return prompt, str(msgs[-1].get("content", ""))
-    prompt = str(row.get("instruction", "")) + "\\n" + str(row.get("input", ""))
+    prompt = str(row.get("instruction", "")) + "\n" + str(row.get("input", ""))
     return prompt, str(row.get("output", ""))
 
 def read_jsonl(path):
@@ -45,7 +45,7 @@ def digest(s):
     return hashlib.sha256(norm(s).encode("utf-8")).hexdigest()
 
 def shingles(s):
-    s = re.sub(r"\\s+", "", norm(s))
+    s = re.sub(r"\s+", "", norm(s))
     if not s:
         return []
     if len(s) < 3:
@@ -101,7 +101,7 @@ def audit_one(name, path, max_seq_len):
         if EXECUTION_CLAIM.search(completion): row_flags.append("execution_claim_needs_H5_review")
         if len(norm(completion)) < 8: row_flags.append("very_short_completion")
         for kind, pattern in SENSITIVE.items():
-            hits = pattern.findall(prompt + "\\n" + completion)
+            hits = pattern.findall(prompt + "\n" + completion)
             if hits:
                 sensitive_counts[kind] += len(hits)
                 row_flags.append("sensitive_" + kind)
@@ -125,7 +125,7 @@ def audit_one(name, path, max_seq_len):
     signatures = {}
     for line_no, row in rows:
         p, c = get_pair(row)
-        sig = simhash(p + "\\n" + c)
+        sig = simhash(p + "\n" + c)
         signatures[line_no] = sig
         for shift in (0, 16, 32, 48):
             buckets[(shift, (sig >> shift) & 0xffff)].add(line_no)
@@ -173,7 +173,7 @@ def main():
         (out / (name + "-report.json")).write_text(json.dumps(report_copy, ensure_ascii=False, indent=2), encoding="utf-8")
         with (out / (name + "-human-review.jsonl")).open("w", encoding="utf-8") as f:
             for item in reports[name]["review_queue"]:
-                f.write(json.dumps(item, ensure_ascii=False) + "\\n")
+                f.write(json.dumps(item, ensure_ascii=False) + "\n")
     cross = {}
     if "train" in reports and "valid" in reports:
         a, b = set(reports["train"]["prompt_sha256_set"]), set(reports["valid"]["prompt_sha256_set"])
