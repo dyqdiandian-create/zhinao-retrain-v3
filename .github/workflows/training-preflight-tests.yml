@@ -1,0 +1,22 @@
+name: Training preflight tests
+on:
+  push:
+    branches: [zhinao-2.0-dev]
+    paths:
+      - 'train_qlora.py'
+      - '.github/workflows/training-preflight-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Syntax check
+        run: python -m py_compile train_qlora.py
+      - name: Tokenization boundary self-test
+        run: python train_qlora.py --self-test
