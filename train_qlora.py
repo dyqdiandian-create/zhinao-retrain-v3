@@ -100,6 +100,7 @@ def self_test():
     example, stats = encode_completion_only([1, 2], [], 4)
     assert example is None and stats["empty_completion"] == 1
     assert stats["no_completion_loss_rows"] == 1
+    assert prompt_and_completion({"instruction": "问题", "output": ""})[1] == ""
     assert encode_completion_only([1], [2, 3], 3)[0]["input_ids"] == [1, 2, 3]
     print("SELF_TEST_PASS: completion优先保留、prompt左截断、超长completion显式截断、空completion拦截")
 
