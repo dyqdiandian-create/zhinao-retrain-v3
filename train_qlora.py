@@ -210,7 +210,7 @@ def dry_run(cfg, args=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", required=True)
+    ap.add_argument("--config", required=False)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true", help="Run lightweight tokenizer-independent tests.")
     ap.add_argument("--resume", dest="resume", nargs="?", const="auto", default=None,
@@ -235,6 +235,8 @@ def main():
     if args.self_test:
         self_test()
         return 0
+    if not args.config:
+        ap.error("--config is required unless --self-test is used")
     cfg = load_config(args.config)
     if args.dry_run:
         dry_run(cfg, args)
@@ -349,8 +351,9 @@ def main():
         json.dumps(tokenization_audit, ensure_ascii=False, indent=2), encoding="utf-8")
     if cfg.get("fail_on_truncation", True):
         for split, stats in tokenization_audit.items():
-            if stats and (stats["prompt_overflow_rows"] or stats["completion_truncated_rows"] or
-                          stats["no_completion_loss_rows"] or stats["empty_prompt"] or stats["empty_completion"]):
+            if stats and (stats["prompt_overflow_rows"] or stats["prompt_truncated_rows"] or
+                          stats["completion_truncated_rows"] or stats["no_completion_loss_rows"] or
+                          stats["empty_prompt"] or stats["empty_completion"]):
                 raise SystemExit(
                     f"{split} dataset has truncation/empty rows; see "
                     f"{output_dir / 'dataset-tokenization-audit.json'}. "
