@@ -45,7 +45,65 @@ def prompt_and_completion(row):
     # Qwen ChatML. Kept explicit so dry-run and training use identical formatting.
     prompt = "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in prompt_msgs)
     prompt += "<|im_start|>assistant\n"
-    return prompt, completion.strip() + "<|im_end|>"
+    completion = completion.strip()
+    return prompt, (completion + "<|im_end|>") if completion else ""
+
+
+def encode_completion_only(p_ids, c_ids, max_seq_len, eos_token_id=None):
+    """Keep the completion first; truncate prompt from the left to fit the sequence."""
+    if max_seq_len < 1:
+        raise ValueError("max_seq_len must be >= 1")
+    stats = {
+        "empty_completion": 0, "prompt_overflow_rows": 0,
+        "prompt_truncated_rows": 0, "prompt_truncated_tokens": 0,
+        "completion_truncated_rows": 0, "completion_truncated_tokens": 0,
+        "no_completion_loss_rows": 0,
+    }
+    if not c_ids:
+        stats["empty_completion"] = 1
+        stats["no_completion_loss_rows"] = 1
+        return None, stats
+    if len(p_ids) >= max_seq_len:
+        stats["prompt_overflow_rows"] = 1
+    kept_completion = list(c_ids)
+    if len(kept_completion) > max_seq_len:
+        original_length = len(kept_completion)
+        if eos_token_id is not None and kept_completion[-1] == eos_token_id:
+            kept_completion = kept_completion[:max_seq_len - 1] + [eos_token_id]
+        else:
+            kept_completion = kept_completion[:max_seq_len]
+        stats["completion_truncated_rows"] = 1
+        stats["completion_truncated_tokens"] = original_length - len(kept_completion)
+    prompt_budget = max_seq_len - len(kept_completion)
+    kept_prompt = list(p_ids[-prompt_budget:]) if prompt_budget else []
+    if len(kept_prompt) < len(p_ids):
+        stats["prompt_truncated_rows"] = 1
+        stats["prompt_truncated_tokens"] = len(p_ids) - len(kept_prompt)
+    ids = kept_prompt + kept_completion
+    labels = [-100] * len(kept_prompt) + kept_completion
+    if not any(token != -100 for token in labels):
+        stats["no_completion_loss_rows"] = 1
+        return None, stats
+    return {"input_ids": ids, "labels": labels}, stats
+
+
+def self_test():
+    example, stats = encode_completion_only(list(range(10)), [91, 92], 5)
+    assert example == {"input_ids": [7, 8, 9, 91, 92],
+                       "labels": [-100, -100, -100, 91, 92]}
+    assert stats["prompt_truncated_rows"] == 1
+    assert stats["completion_truncated_rows"] == 0
+    example, stats = encode_completion_only([1, 2], [3, 4, 5, 6, 7, 99], 4, eos_token_id=99)
+    assert example["input_ids"] == [3, 4, 5, 99]
+    assert example["labels"] == [3, 4, 5, 99]
+    assert stats["completion_truncated_rows"] == 1
+    example, stats = encode_completion_only([1, 2], [], 4)
+    assert example is None and stats["empty_completion"] == 1
+    assert stats["no_completion_loss_rows"] == 1
+    assert encode_completion_only([1], [2, 3], 3)[0]["input_ids"] == [1, 2, 3]
+    print("SELF_TEST_PASS: completion优先保留、prompt左截断、超长completion显式截断、空completion拦截")
+
+
 
 def sha256_file(path):
     h = hashlib.sha256()
@@ -154,6 +212,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--self-test", action="store_true", help="Run lightweight tokenizer-independent tests.")
     ap.add_argument("--resume", dest="resume", nargs="?", const="auto", default=None,
                     help="Resume training: bare --resume (or --resume auto) picks the latest "
                          "checkpoint-* in output_dir; --resume PATH uses that checkpoint. "
@@ -173,6 +232,9 @@ def main():
     ap.add_argument("--seed", type=int, default=None, help="Override config seed (also shard shuffle).")
     ap.add_argument("--max-steps", type=int, default=-1, help="Optional cap for smoke training.")
     args = ap.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
     cfg = load_config(args.config)
     if args.dry_run:
         dry_run(cfg, args)
@@ -201,25 +263,23 @@ def main():
             self.stats = {
                 "input_rows": len(rows), "kept_rows": 0, "empty_prompt": 0,
                 "empty_completion": 0, "prompt_overflow_rows": 0,
-                "completion_truncated_rows": 0, "no_completion_loss_rows": 0
+                "prompt_truncated_rows": 0, "prompt_truncated_tokens": 0,
+                "completion_truncated_rows": 0, "completion_truncated_tokens": 0,
+                "no_completion_loss_rows": 0
             }
             for row in rows:
                 prompt, completion = prompt_and_completion(row)
                 p_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
                 c_ids = tokenizer(completion, add_special_tokens=False)["input_ids"]
-                if not p_ids: self.stats["empty_prompt"] += 1
-                if not c_ids: self.stats["empty_completion"] += 1
-                if len(p_ids) >= cfg["max_seq_len"]:
-                    self.stats["prompt_overflow_rows"] += 1
-                elif len(p_ids) + len(c_ids) > cfg["max_seq_len"]:
-                    self.stats["completion_truncated_rows"] += 1
-                ids = (p_ids + c_ids)[:cfg["max_seq_len"]]
-                labels = ([-100] * len(p_ids) + c_ids)[:cfg["max_seq_len"]]
-                if any(x != -100 for x in labels):
-                    self.examples.append({"input_ids": ids, "labels": labels})
+                if not p_ids:
+                    self.stats["empty_prompt"] += 1
+                example, row_stats = encode_completion_only(
+                    p_ids, c_ids, cfg["max_seq_len"], tokenizer.eos_token_id)
+                for key, value in row_stats.items():
+                    self.stats[key] += value
+                if example is not None:
+                    self.examples.append(example)
                     self.stats["kept_rows"] += 1
-                else:
-                    self.stats["no_completion_loss_rows"] += 1
         def __len__(self): return len(self.examples)
         def __getitem__(self, i): return self.examples[i]
 
